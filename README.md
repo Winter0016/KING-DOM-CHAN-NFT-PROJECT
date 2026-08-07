@@ -23,8 +23,9 @@ When a player enters the Kingdom, their core Character NFT creates its very own 
 ### 🏛️ The Kingdom Governor (Community Voting)
 Just like the local communities and reputation systems in Kingdom Come: Deliverance 2, this project features a **Governor Contract**. Players who earn Reputation Tokens can participate in the Kingdom's community council. Players vote on proposals to make the Kingdom of Chains system better, grant special roles (like Merchant or Admin) to trusted players, and dictate the future of the realm.
 
-### ⛓️ Multi-Chain Architecture
-Seamlessly supports and indexes data across **Arbitrum Sepolia** (L2) and **Ethereum Sepolia** (L1) with real-time UI chain-switching capabilities.
+### 💼 The On-Chain Job Market
+A dynamic, fully decentralized employment system where any player can act as a Hirer to publish jobs on the blockchain, and any player can apply to work those jobs. Characters earn a steady Groschen salary and improve their RPG stats (like strength, agility, and intelligence) over time, complete with automated escrow funding and worker protection mechanics.
+
 
 ### 🧮 Smart Decimal Formatting
 The entire application implements a dynamic numerical formatting component. Users can choose exactly how they want to display floating-point numbers across the site by selecting their preferred decimal precision (e.g., 2, 4, or 8 decimals, or full precision). To maintain a clean and readable interface, if a number evaluates to a perfectly whole integer, any trailing decimal zeros are automatically hidden.
@@ -190,7 +191,7 @@ This project was built using a modern, production-grade Web3 tech stack, blendin
   * ERC-20 (Groschen Currency & Reputation Tokens)
   * ERC-6551 (Token Bound Accounts / Digital Backpacks)
 * **Governance:** OpenZeppelin Governor & Timelock Controller
-* **Networks:** Multi-chain support deployed on Arbitrum Sepolia (L2) & Ethereum Sepolia (L1)
+* **Networks:** Deployed on Arbitrum Sepolia (L2)
 
 ### 💻 Frontend (Client Application)
 * **Framework:** React (Vite)
