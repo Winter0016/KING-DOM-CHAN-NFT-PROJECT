@@ -20,9 +20,10 @@ export default function Header() {
 
   const getActiveLabel = () => {
     if (currentPath === "/market") return "Market";
-    if (currentPath === "/quests") return "Quests";
     if (currentPath === "/shop") return "Shop";
+    if (currentPath === "/jobs") return "Job Board";
     if (currentPath === "/create") return "Create Character";
+    if (currentPath === "/governor") return "Governance";
     return "Dashboard";
   };
 
@@ -31,19 +32,19 @@ export default function Header() {
       <div className="max-w-[1600px] mx-auto flex flex-col md:flex-row justify-between items-center gap-4 md:gap-0">
 
         {/* 1. Logo (Top on Mobile, Left on Desktop) */}
-        <h1 className="text-gold font-serif text-2xl md:text-3xl tracking-widest uppercase text-center shrink-0 md:order-1">
+        <h1 className="text-gold font-serif text-2xl lg:text-3xl tracking-widest uppercase text-center shrink-0 lg:order-1">
           Kingdom of Chains
         </h1>
 
         {/* 2. Wallet Connection (Middle on Mobile, Right on Desktop) */}
-        <div className="flex items-center md:order-3 w-full md:w-auto justify-center">
+        <div className="flex items-center lg:order-3 w-full lg:w-auto justify-center">
           {isConnected ? (
             <div className="flex sm:flex-row items-center gap-2 sm:gap-3 bg-black/30 border border-gold/30 p-2 sm:p-1 sm:pl-3 shadow-inner shrink-0 w-full sm:w-auto justify-center">
               {/* Network Switcher */}
               <select
                 value={chainId || ""}
                 onChange={(e) => switchChain({ chainId: Number(e.target.value) })}
-                className="bg-transparent text-gold hover:text-yellow-400 font-bold text-sm outline-none cursor-pointer font-sans text-center sm:text-left"
+                className="bg-transparent text-gold hover:text-yellow-400 font-bold text-sm outline-none cursor-pointer font-sans text-center sm:text-left max-w-30 sm:max-w-none"
               >
                 {chains.map((c) => (
                   <option key={c.id} value={c.id} className="bg-wood text-parchment">
@@ -82,8 +83,8 @@ export default function Header() {
           )}
         </div>
 
-        {/* 3. Mobile Navigation Dropdown (Only visible on Mobile) */}
-        <div className="w-full md:hidden mt-3 border-t border-gold/20 pt-3 relative">
+        {/* 3. Mobile Navigation Dropdown (Only visible on Mobile/Tablet) */}
+        <div className="w-full xl:hidden mt-3 border-t border-gold/20 pt-3 relative">
           <button
             onClick={() => setIsOpen(!isOpen)}
             className="w-full bg-wood text-gold hover:text-yellow-400 py-2 px-3 border border-gold font-serif text-sm focus:outline-none flex justify-between items-center cursor-pointer"
@@ -101,12 +102,6 @@ export default function Header() {
                 Dashboard
               </button>
               <button
-                onClick={() => { navigate("/quests"); setIsOpen(false); }}
-                className={`py-2.5 px-4 text-center border-b border-gold/10 hover:bg-gold/10 hover:text-gold transition-colors ${currentPath === "/quests" ? "text-gold font-bold bg-black/20" : "text-parchment"}`}
-              >
-                Quests
-              </button>
-              <button
                 onClick={() => { navigate("/market"); setIsOpen(false); }}
                 className={`py-2.5 px-4 text-center border-b border-gold/10 hover:bg-gold/10 hover:text-gold transition-colors ${currentPath === "/market" ? "text-gold font-bold bg-black/20" : "text-parchment"}`}
               >
@@ -117,6 +112,18 @@ export default function Header() {
                 className={`py-2.5 px-4 text-center border-b border-gold/10 hover:bg-gold/10 hover:text-gold transition-colors ${currentPath === "/shop" ? "text-gold font-bold bg-black/20" : "text-parchment"}`}
               >
                 Shop
+              </button>
+              <button
+                onClick={() => { navigate("/jobs"); setIsOpen(false); }}
+                className={`py-2.5 px-4 text-center border-b border-gold/10 hover:bg-gold/10 hover:text-gold transition-colors ${currentPath === "/jobs" ? "text-gold font-bold bg-black/20" : "text-parchment"}`}
+              >
+                Job Board
+              </button>
+              <button
+                onClick={() => { navigate("/governor"); setIsOpen(false); }}
+                className={`py-2.5 px-4 text-center border-b border-gold/10 hover:bg-gold/10 hover:text-gold transition-colors ${currentPath === "/governor" ? "text-gold font-bold bg-black/20" : "text-parchment"}`}
+              >
+                Governance
               </button>
               {isConnected && (
                 <button
@@ -130,12 +137,13 @@ export default function Header() {
           )}
         </div>
 
-        {/* 4. Desktop Navigation Links (Hidden on Mobile) */}
-        <nav className="hidden md:flex space-x-6 md:space-x-8 text-parchment font-serif text-base md:text-xl items-center md:order-2 w-auto justify-center">
+        {/* 4. Desktop Navigation Links (Hidden on Mobile/Tablet) */}
+        <nav className="hidden xl:flex space-x-3 lg:space-x-5 text-parchment font-serif text-sm xl:text-base items-center lg:order-2 w-auto justify-center flex-wrap">
           <Link to="/dashboard" className={`${currentPath === "/dashboard" || currentPath === "/" ? "text-gold font-bold" : "hover:text-gold"} transition-colors pb-1 whitespace-nowrap`}>Dashboard</Link>
-          <Link to="/quests" className={`${currentPath === "/quests" ? "text-gold font-bold" : "hover:text-gold"} transition-colors pb-1 whitespace-nowrap`}>Quests</Link>
           <Link to="/market" className={`${currentPath === "/market" ? "text-gold font-bold" : "hover:text-gold"} transition-colors pb-1 whitespace-nowrap`}>Market</Link>
           <Link to="/shop" className={`${currentPath === "/shop" ? "text-gold font-bold" : "hover:text-gold"} transition-colors pb-1 whitespace-nowrap`}>Shop</Link>
+          <Link to="/jobs" className={`${currentPath === "/jobs" ? "text-gold font-bold" : "hover:text-gold"} transition-colors pb-1 whitespace-nowrap`}>Job Board</Link>
+          <Link to="/governor" className={`${currentPath === "/governor" ? "text-gold font-bold" : "hover:text-gold"} transition-colors pb-1 whitespace-nowrap`}>Governance</Link>
           {isConnected && (
             <Link to="/create" className={`${currentPath === "/create" ? "text-gold font-bold" : "hover:text-gold"} transition-colors pb-1 whitespace-nowrap`}>Create Character</Link>
           )}

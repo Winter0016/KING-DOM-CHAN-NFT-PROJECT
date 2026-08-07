@@ -1,6 +1,14 @@
 import characterNFTJSON from "./CharacterNFT.json";
 import groschenTokenJSON from "./GroschenToken.json";
 import marketplaceJSON from "./Marketplace.json";
-export const characterNFTABI = characterNFTJSON;
-export const groschenTokenABI = groschenTokenJSON;
+import governorJSON from "./Governor.json";
+import reputationTokenJSON from "./ReputationToken.json";
+import KingdomTimeLockJSON from "./KingdomTimeLock.json";
+import jobBoardJSON from "./JobBoard.json";
+export const characterNFTABI = characterNFTJSON.abi || characterNFTJSON;
+export const groschenTokenABI = groschenTokenJSON.abi || groschenTokenJSON;
 export const marketplaceABI = marketplaceJSON.abi || marketplaceJSON;
+export const governorABI = governorJSON.abi || governorJSON;
+export const reputationTokenABI = reputationTokenJSON.abi || reputationTokenJSON;
+export const kingdomTimeLockABI = KingdomTimeLockJSON.abi || KingdomTimeLockJSON;
+export const jobBoardABI = jobBoardJSON.abi || jobBoardJSON;

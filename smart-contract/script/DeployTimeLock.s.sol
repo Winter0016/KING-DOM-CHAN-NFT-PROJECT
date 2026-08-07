@@ -26,6 +26,8 @@ contract DeployTimeLock is Script {
             deployer
         );
 
+        console2.log("KingdomTimeLock deployed at:", address(timelock));
+
         vm.stopBroadcast();
     }
 }

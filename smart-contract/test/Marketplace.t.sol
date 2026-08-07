@@ -102,6 +102,10 @@ contract MarketplaceTest is Test {
         );
         groschenToken.grantRole(groschenToken.MINTER_ROLE(), address(this));
         groschenToken.grantRole(
+            groschenToken.MINTER_ROLE(),
+            address(marketplace)
+        );
+        groschenToken.grantRole(
             groschenToken.BURNER_ROLE(),
             address(marketplace)
         );
@@ -121,19 +125,21 @@ contract MarketplaceTest is Test {
         // Grant MERCHANT_ROLE to the Merchant TBA
         characterNFT.grantRole(keccak256("MERCHANT_ROLE"), merchantTBA);
 
-        // 8. Mint Groschen tokens directly into the Buyer's TBA for purchases
+        // 8. Mint Groschen tokens directly into the Buyer's EOA and TBA for purchases
         groschenToken.mint(buyerTBA, 1000 ether);
+        groschenToken.mint(buyer, 1000 ether);
 
-        // Buyer approves Marketplace to spend Groschen from TBA
+        // Buyer approves Marketplace to spend Groschen from EOA and TBA
         vm.startPrank(buyer);
+        groschenToken.approve(address(marketplace), type(uint256).max);
+
         // Under ERC6551, the TBA executes calls. We prank as the buyer EOA to instruct the TBA
         TokenBoundAccount(payable(buyerTBA)).executeCall(
             address(groschenToken),
             0,
-            abi.encodeWithSignature(
-                "approve(address,uint256)",
-                address(marketplace),
-                type(uint256).max
+            abi.encodeCall(
+                groschenToken.approve,
+                (address(marketplace), type(uint256).max)
             )
         );
         vm.stopPrank();
@@ -183,7 +189,7 @@ contract MarketplaceTest is Test {
 
     function testFulfillListing() public {
         Marketplace.Listing memory listing = Marketplace.Listing({
-            seller: merchantTBA,
+            sellerTBA: merchant, // seller EOA
             sellerTokenId: merchantTokenId,
             tokenURI: "ipfs://test-equipment-uri",
             price: 100 ether,
@@ -196,30 +202,38 @@ contract MarketplaceTest is Test {
 
         bytes memory signature = signListing(listing, merchantKey);
 
-        // Buyer purchases 1 item
-        vm.startPrank(buyer);
+        // Setup the checkout voucher
+        Marketplace.CheckoutVoucher memory voucher = Marketplace
+            .CheckoutVoucher({
+                buyer: buyerTBA,
+                listingHash: marketplace.hashListing(listing),
+                quantity: 1,
+                minReputation: 0,
+                nonce: 1,
+                deadline: block.timestamp + 3600
+            });
 
-        // Execute fulfillListing via Buyer's TBA (since the buyer EOA instructs their TBA to make calls)
-        TokenBoundAccount(payable(buyerTBA)).executeCall(
-            address(marketplace),
-            0,
-            abi.encodeWithSignature(
-                "fulfillListing((address,uint256,string,uint256,uint256,uint256,uint256,uint256,uint256),bytes,uint256)",
-                listing,
-                signature,
-                buyerTokenId
-            )
+        bytes memory operatorSignature = signVoucher(voucher, operatorKey);
+
+        // Buyer purchases 1 item directly from EOA
+        vm.startPrank(buyer);
+        marketplace.fulfillListingWithVoucher(
+            listing,
+            signature,
+            voucher,
+            operatorSignature,
+            buyerTokenId
         );
         vm.stopPrank();
 
         // Verify state updates
         assertEq(
-            groschenToken.balanceOf(buyerTBA),
+            groschenToken.balanceOf(buyer),
             900 ether,
             "Groschen should be deducted"
         );
         assertEq(
-            groschenToken.balanceOf(merchantTBA),
+            groschenToken.balanceOf(merchant),
             100 ether,
             "Groschen should be received by merchant"
         );
@@ -235,66 +249,128 @@ contract MarketplaceTest is Test {
         );
     }
 
-    function testFulfillListingWithVoucher() public {
+    // Helper: Sign EIP-712 Offer Struct
+    function signOffer(
+        Marketplace.Offer memory offer,
+        uint256 privateKey
+    ) internal view returns (bytes memory) {
+        bytes32 structHash = marketplace.hashOffer(offer);
+        bytes32 digest = keccak256(
+            abi.encodePacked("\x19\x01", getDomainSeparator(), structHash)
+        );
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(privateKey, digest);
+        return abi.encodePacked(r, s, v);
+    }
+
+    function testFulfillOffer() public {
+        // Setup a listing signed by Vincent Merchant EOA (merchantKey)
         Marketplace.Listing memory listing = Marketplace.Listing({
-            seller: merchantTBA,
+            sellerTBA: merchant, // seller EOA
             sellerTokenId: merchantTokenId,
-            tokenURI: "ipfs://test-equipment-uri-voucher",
-            price: 50 ether,
-            amount: 10,
-            haggleRepBonus: 0,
-            haggleRepPenalty: 0,
-            nonce: 99,
+            tokenURI: "ipfs://haggled-item-uri",
+            price: 200 ether,
+            amount: 1,
+            haggleRepBonus: 10e18,
+            haggleRepPenalty: 5e18,
+            nonce: 101,
             deadline: block.timestamp + 3600
         });
 
-        bytes memory merchantSig = signListing(listing, merchantKey);
-
         bytes32 listingHash = marketplace.hashListing(listing);
 
-        Marketplace.CheckoutVoucher memory voucher = Marketplace
-            .CheckoutVoucher({
-                buyer: buyerTBA,
-                listingHash: listingHash,
-                quantity: 3,
-                minReputation: 0,
-                nonce: 777,
-                deadline: block.timestamp + 600
-            });
+        // Mint a trade item to the Buyer TBA first
+        vm.startPrank(address(marketplace));
+        uint256 tradeTokenId = equipmentNFT.mint(
+            buyerTBA,
+            "ipfs://trade-item-uri"
+        );
+        vm.stopPrank();
 
-        bytes memory operatorSig = signVoucher(voucher, operatorKey);
+        assertEq(equipmentNFT.ownerOf(tradeTokenId), buyerTBA);
 
-        // Buyer executes the voucher purchase
+        // Buyer TBA sets approval for the Marketplace to move the trade item
         vm.startPrank(buyer);
         TokenBoundAccount(payable(buyerTBA)).executeCall(
-            address(marketplace),
+            address(equipmentNFT),
             0,
-            abi.encodeWithSignature(
-                "fulfillListingWithVoucher((address,uint256,string,uint256,uint256,uint256,uint256,uint256,uint256),bytes,(address,bytes32,uint256,uint256,uint256),bytes,uint256)",
-                listing,
-                merchantSig,
-                voucher,
-                operatorSig,
-                buyerTokenId
+            abi.encodeCall(
+                equipmentNFT.setApprovalForAll,
+                (address(marketplace), true)
             )
         );
         vm.stopPrank();
 
-        // Verify state updates
+        // Create the Offer struct
+        Marketplace.TradeItem[] memory tradeItems = new Marketplace.TradeItem[](
+            1
+        );
+        tradeItems[0] = Marketplace.TradeItem({tokenId: tradeTokenId});
+
+        Marketplace.Offer memory offer = Marketplace.Offer({
+            buyerTBA: buyerTBA,
+            listingHash: listingHash,
+            quantity: 1,
+            offeredGroschen: 50 ether, // Bidding 50 groschen + the trade item
+            items: tradeItems,
+            nonce: 999,
+            deadline: block.timestamp + 3600
+        });
+
+        // Sign the Offer with the Buyer EOA's private key (buyerKey)
+        bytes memory buyerSignature = signOffer(offer, buyerKey);
+
+        // Sign the Offer with the Server Operator Key (operatorKey)
+        bytes memory operatorSignature = signOffer(offer, operatorKey);
+
+        // Merchant EOA executes fulfillOffer
+        vm.startPrank(merchant);
+        marketplace.fulfillOffer(
+            listing,
+            offer,
+            buyerSignature,
+            operatorSignature,
+            buyerTokenId
+        );
+        vm.stopPrank();
+
+        // Verify assets swapped correctly
+        // Groschen transfers:
+        // Initial buyer TBA groschen = 1000 ether. Offered = 50 ether. Remaining = 950 ether.
         assertEq(
             groschenToken.balanceOf(buyerTBA),
-            850 ether,
-            "Groschen should be deducted (50 * 3)"
+            950 ether,
+            "Buyer Groschen should be deducted"
         );
+        // Merchant EOA should receive the 50 ether directly
         assertEq(
-            groschenToken.balanceOf(merchantTBA),
-            150 ether,
-            "Merchant should receive 150 Groschen"
+            groschenToken.balanceOf(merchant),
+            50 ether,
+            "Merchant EOA should receive Groschen"
         );
+
+        // Trade item transfers:
+        // Traded item (tradeTokenId) should be owned by Merchant TBA
         assertEq(
-            equipmentNFT.balanceOf(buyerTBA),
-            3,
-            "Buyer TBA should own exactly 3 lazy-minted items"
+            equipmentNFT.ownerOf(tradeTokenId),
+            merchantTBA,
+            "Merchant TBA should now own the trade item"
+        );
+
+        // Minted listed item:
+        // Buyer TBA should own the new lazy-minted item (tokenId = 2, because tokenId 1 was minted in the setup/earlier)
+        assertEq(
+            equipmentNFT.ownerOf(2),
+            buyerTBA,
+            "Buyer TBA should own JIT minted item"
+        );
+        assertEq(equipmentNFT.tokenURI(2), "ipfs://haggled-item-uri");
+
+        // Reputation bonus:
+        // Buyer TBA should receive the 10 rep token bonus
+        assertEq(
+            reputationToken.balanceOf(buyerTBA),
+            10e18,
+            "Buyer should receive reputation bonus"
         );
     }
 }

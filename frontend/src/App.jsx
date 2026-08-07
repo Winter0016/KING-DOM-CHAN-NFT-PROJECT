@@ -8,8 +8,12 @@ import Dashboard from './pages/Dashboard';
 import MintCharacter from './pages/MintCharacter';
 import Marketplace from './pages/Marketplace';
 import Shop from './pages/Shop';
+import Governor from './pages/Governor';
+import JobBoard from './pages/JobBoard';
 import { ADDRESSES } from './constants/addresses';
 import { characterNFTABI } from './constants/abis';
+import { DecimalProvider } from './context/DecimalContext';
+import DecimalSelector from './components/DecimalSelector';
 
 function App() {
   const { address, isConnected } = useAccount();
@@ -40,7 +44,7 @@ function App() {
 
       const apiKey = import.meta.env.VITE_SEPOLIA_APIKEY;
       const characterNFT = ADDRESSES[chainId].CHARACTER_NFT;
-      
+
       const alchemyNetwork = chainId === 421614 ? 'arb-sepolia' : 'eth-sepolia';
       const url = `https://${alchemyNetwork}.g.alchemy.com/nft/v3/${apiKey}/getNFTsForOwner?owner=${address}&contractAddresses[]=${characterNFT}&withMetadata=true`;
 
@@ -72,6 +76,7 @@ function App() {
               let strength = "0";
               let agility = "0";
               let intelligence = "0";
+              let playerAddress = address;
               try {
                 const dbRes = await fetch(`http://localhost:5000/api/characters/${tbaAddress.toLowerCase()}`);
                 if (dbRes.ok) {
@@ -81,6 +86,7 @@ function App() {
                     strength = dbChar.strength || "0";
                     agility = dbChar.agility || "0";
                     intelligence = dbChar.intelligence || "0";
+                    playerAddress = dbChar.playerAddress || playerAddress;
                   }
                 }
               } catch (dbErr) {
@@ -111,6 +117,7 @@ function App() {
                 ...nft,
                 onChainName: charData,
                 tbaAddress: tbaAddress,
+                playerAddress: playerAddress,
                 roles: roles,
                 strength: strength,
                 agility: agility,
@@ -119,7 +126,7 @@ function App() {
               };
             } catch (err) {
               console.error("Failed to read on-chain data for token", nft.tokenId);
-              return { ...nft, onChainName: "Unknown", tbaAddress: "Unknown", roles: ['CITIZEN'], strength: "0", agility: "0", intelligence: "0", reputation: "0" };
+              return { ...nft, onChainName: "Unknown", tbaAddress: "Unknown", playerAddress: address, roles: ['CITIZEN'], strength: "0", agility: "0", intelligence: "0", reputation: "0" };
             }
           }));
 
@@ -146,10 +153,12 @@ function App() {
   const triggerRefresh = () => setRefreshTrigger(prev => prev + 1);
 
   return (
-    <BrowserRouter>
-      <div className="min-h-screen lg:h-screen flex flex-col text-parchment font-sans">
-        <Header />
-        <main className="flex-1 lg:min-h-0 overflow-y-auto lg:overflow-hidden flex flex-col p-4 lg:p-8">
+    <DecimalProvider>
+      <BrowserRouter>
+        <div className="min-h-screen lg:h-screen flex flex-col text-parchment font-sans relative">
+          <Header />
+          <DecimalSelector />
+          <main className="flex-1 lg:min-h-0 overflow-y-auto lg:overflow-hidden flex flex-col p-4 lg:p-8">
           <Routes>
             <Route path="/" element={<Navigate to="/dashboard" replace />} />
             <Route
@@ -164,6 +173,8 @@ function App() {
             />
             <Route path="/market" element={<Marketplace activeCharacter={activeCharacter} allRoles={allRoles} />} />
             <Route path="/shop" element={<Shop activeCharacter={activeCharacter} allRoles={allRoles} />} />
+            <Route path="/jobs" element={<JobBoard activeCharacter={activeCharacter} allRoles={allRoles} />} />
+            <Route path="/governor" element={<Governor activeCharacter={activeCharacter} />} />
             <Route
               path="/create"
               element={
@@ -177,7 +188,8 @@ function App() {
           </Routes>
         </main>
       </div>
-    </BrowserRouter>
+      </BrowserRouter>
+    </DecimalProvider>
   );
 }
 

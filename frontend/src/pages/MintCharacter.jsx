@@ -1,13 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { useWriteContract, useWaitForTransactionReceipt, useChainId } from 'wagmi';
+import { useWriteContract, useWaitForTransactionReceipt, useChainId, usePublicClient, useAccount } from 'wagmi';
+import { decodeErrorResult } from 'viem';
 import { useNavigate } from 'react-router-dom';
 import { characterNFTABI } from '../constants/abis';
 import { ADDRESSES } from '../constants/addresses';
 
 export default function MintCharacter({ triggerRefresh }) {
   const [characterName, setCharacterName] = useState("");
+  const [simulationError, setSimulationError] = useState("");
   const navigate = useNavigate();
   const chainId = useChainId();
+  const publicClient = usePublicClient();
+  const { address } = useAccount();
 
   const { data: hash, error, isPending, writeContract } = useWriteContract();
 
@@ -16,16 +20,53 @@ export default function MintCharacter({ triggerRefresh }) {
       hash,
     });
 
-  const handleMint = (e) => {
+  const handleMint = async (e) => {
     e.preventDefault();
     if (!characterName) return;
+    setSimulationError("");
 
-    writeContract({
-      address: ADDRESSES[chainId]?.CHARACTER_NFT,
-      abi: characterNFTABI,
-      functionName: 'mint',
-      args: [characterName],
-    });
+    try {
+      await publicClient.simulateContract({
+        address: ADDRESSES[chainId]?.CHARACTER_NFT,
+        abi: characterNFTABI,
+        functionName: 'mint',
+        args: [characterName],
+        account: address
+      });
+
+      writeContract({
+        address: ADDRESSES[chainId]?.CHARACTER_NFT,
+        abi: characterNFTABI,
+        functionName: 'mint',
+        args: [characterName],
+      });
+    } catch (simErr) {
+      console.error("Simulation failed:", simErr);
+      let revertReason = simErr.metaMessages?.[0] || simErr.details || (simErr.cause && simErr.cause.reason) || simErr.shortMessage || simErr.message;
+      let rawHex = null;
+      if (simErr.walk) {
+        const walked = simErr.walk(e => typeof e.data === 'string' || (e.data && typeof e.data.data === 'string'));
+        if (walked) rawHex = typeof walked.data === 'string' ? walked.data : walked.data?.data;
+      }
+      if (!rawHex && typeof simErr.cause?.data === 'string') rawHex = simErr.cause.data;
+      if (!rawHex && typeof simErr.cause?.data?.data === 'string') rawHex = simErr.cause.data.data;
+      if (!rawHex && typeof simErr.data === 'string') rawHex = simErr.data;
+
+      if (typeof rawHex === 'string' && rawHex.startsWith('0x')) {
+        try {
+          const decoded = decodeErrorResult({
+            abi: characterNFTABI,
+            data: rawHex
+          });
+          const errorName = decoded.errorName || 'CustomError';
+          const errorArgs = decoded.args ? decoded.args.map(a => a.toString()).join(', ') : '';
+          revertReason = `${errorName}(${errorArgs})`;
+        } catch (decodeErr) {
+          console.error("Failed to decode custom error:", decodeErr);
+        }
+      }
+      setSimulationError(revertReason);
+    }
   };
 
   // Redirect back to Dashboard when minting is confirmed
@@ -87,9 +128,9 @@ export default function MintCharacter({ triggerRefresh }) {
           </button>
         </form>
 
-        {error && (
+        {(error || simulationError) && (
           <div className="mt-4 p-3 bg-red-900/10 border border-red-900 text-red-900 text-sm text-center">
-            Failed to mint: {error.shortMessage || error.message}
+            Failed to mint: {simulationError || error?.shortMessage || error?.message}
           </div>
         )}
       </div>

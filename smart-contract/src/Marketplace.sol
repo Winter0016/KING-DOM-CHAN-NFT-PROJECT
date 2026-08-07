@@ -28,6 +28,11 @@ interface IReputationToken {
     function burn(address from, uint256 amount) external;
 }
 
+interface IGroschenToken {
+    function burn(address from, uint256 amount) external;
+    function mint(address to, uint256 amount) external;
+}
+
 /**
  * @title Marketplace
  * @notice The curated equipment store for Kingdom of Chains with an Off-Chain Orderbook.
@@ -63,15 +68,7 @@ contract Marketplace is
 
     bytes32 public constant LISTING_TYPEHASH =
         keccak256(
-            "Listing(address seller,uint256 sellerTokenId,string tokenURI,uint256 price,uint256 amount,uint256 haggleRepBonus,uint256 haggleRepPenalty,uint256 nonce,uint256 deadline)"
-        );
-
-    bytes32 public constant TRADE_ITEM_TYPEHASH =
-        keccak256("TradeItem(uint256 tokenId)");
-
-    bytes32 public constant OFFER_TYPEHASH =
-        keccak256(
-            "Offer(address buyerTBA,bytes32 listingHash,uint256 offeredGroschen,TradeItem[] items,uint256 nonce,uint256 deadline)TradeItem(uint256 tokenId)"
+            "Listing(address sellerTBA,uint256 sellerTokenId,string tokenURI,uint256 price,uint256 amount,uint256 haggleRepBonus,uint256 haggleRepPenalty,uint256 nonce,uint256 deadline)"
         );
 
     bytes32 public constant VOUCHER_TYPEHASH =
@@ -79,14 +76,31 @@ contract Marketplace is
             "CheckoutVoucher(address buyer,bytes32 listingHash,uint256 quantity,uint256 minReputation,uint256 nonce,uint256 deadline)"
         );
 
+    bytes32 public constant TRADE_ITEM_TYPEHASH =
+        keccak256("TradeItem(uint256 tokenId)");
+
+    bytes32 public constant OFFER_TYPEHASH =
+        keccak256(
+            "Offer(address buyerTBA,bytes32 listingHash,uint256 quantity,uint256 offeredGroschen,TradeItem[] items,uint256 nonce,uint256 deadline)TradeItem(uint256 tokenId)"
+        );
+
     struct Listing {
-        address seller;
+        address sellerTBA; // The merchant's Token Bound Account. Mirrors voucher.buyer and offer.buyerTBA.
         uint256 sellerTokenId;
         string tokenURI;
         uint256 price;
-        uint256 amount; // Total stock amount allowed to be minted/purchased
+        uint256 amount;
         uint256 haggleRepBonus;
         uint256 haggleRepPenalty;
+        uint256 nonce;
+        uint256 deadline;
+    }
+
+    struct CheckoutVoucher {
+        address buyer;
+        bytes32 listingHash;
+        uint256 quantity;
+        uint256 minReputation;
         uint256 nonce;
         uint256 deadline;
     }
@@ -98,17 +112,9 @@ contract Marketplace is
     struct Offer {
         address buyerTBA;
         bytes32 listingHash;
+        uint256 quantity;
         uint256 offeredGroschen;
         TradeItem[] items;
-        uint256 nonce;
-        uint256 deadline;
-    }
-
-    struct CheckoutVoucher {
-        address buyer;
-        bytes32 listingHash;
-        uint256 quantity;
-        uint256 minReputation;
         uint256 nonce;
         uint256 deadline;
     }
@@ -147,25 +153,14 @@ contract Marketplace is
     event ListingFulfilled(
         bytes32 indexed listingHash,
         address indexed buyerTBA,
-        address indexed seller
+        address indexed sellerTBA
     );
     event MerchantBondLocked(uint256 indexed tokenId, uint256 amount);
     event MerchantBondReturned(uint256 indexed tokenId, uint256 amount);
     event MerchantBondSlashed(uint256 indexed tokenId, uint256 amount);
-    event OfferFulfilled(
-        bytes32 indexed listingHash,
-        bytes32 indexed offerHash,
-        address buyerTBA,
-        address seller
-    );
-    event OfferRejected(
-        bytes32 indexed listingHash,
-        bytes32 indexed offerHash,
-        address buyerTBA
-    );
 
     event ListingCancelled(bytes32 indexed listingHash);
-    event OfferCancelled(bytes32 indexed offerHash);
+
     event ListingAcquired(
         bytes32 indexed listingHash,
         address indexed merchant
@@ -233,6 +228,12 @@ contract Marketplace is
         serverOperator = _operator;
     }
 
+    function setEquipmentNFT(
+        address _equipmentNFT
+    ) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        equipmentNFT = EquipmentNFT(_equipmentNFT);
+    }
+
     /**
      * @notice Authorizes upgrades to the implementation.
      * @dev Restricted to the DEFAULT_ADMIN_ROLE.
@@ -245,7 +246,7 @@ contract Marketplace is
      * @notice Returns the current implementation version.
      */
     function version() external pure virtual returns (string memory) {
-        return "1.2";
+        return "2.3";
     }
 
     // ============================================================
@@ -258,15 +259,16 @@ contract Marketplace is
      */
     function lockBond(uint256 tokenId) external nonReentrant {
         require(
-            characterNFT.tokenBoundAccount(tokenId) == msg.sender,
-            "Caller is not the character's TBA"
+            characterNFT.ownerOf(tokenId) == msg.sender,
+            "Caller does not own the character"
         );
         if (merchantBond[tokenId] > 0) revert BondAlreadyLocked();
-        groschenToken.transferFrom(
+        bool success = groschenToken.transferFrom(
             msg.sender,
             address(this),
             MERCHANT_BOND_AMOUNT
         );
+        require(success, "Transfer failed");
         merchantBond[tokenId] = MERCHANT_BOND_AMOUNT;
         emit MerchantBondLocked(tokenId, MERCHANT_BOND_AMOUNT);
     }
@@ -277,16 +279,18 @@ contract Marketplace is
      */
     function reclaimBond(uint256 tokenId) external nonReentrant {
         require(
-            characterNFT.tokenBoundAccount(tokenId) == msg.sender,
-            "Caller is not the character's TBA"
+            characterNFT.ownerOf(tokenId) == msg.sender,
+            "Caller does not own the character"
         );
-        if (characterNFT.hasRole(MERCHANT_ROLE, msg.sender))
+        address characterTBA = characterNFT.tokenBoundAccount(tokenId);
+        if (characterNFT.hasRole(MERCHANT_ROLE, characterTBA))
             revert("Active merchants cannot reclaim bond");
 
         uint256 bond = merchantBond[tokenId];
         if (bond == 0) revert NoBondFound();
         merchantBond[tokenId] = 0;
-        groschenToken.transfer(msg.sender, bond);
+        bool success = groschenToken.transfer(msg.sender, bond);
+        require(success, "Transfer failed");
         emit MerchantBondReturned(tokenId, bond);
     }
 
@@ -299,7 +303,8 @@ contract Marketplace is
         uint256 bond = merchantBond[tokenId];
         if (bond == 0) revert NoBondFound();
         merchantBond[tokenId] = 0;
-        groschenToken.transfer(address(0xdead), bond);
+        bool success = groschenToken.transfer(address(0xdead), bond);
+        require(success, "Transfer failed");
         emit MerchantBondSlashed(tokenId, bond);
     }
 
@@ -330,7 +335,7 @@ contract Marketplace is
             keccak256(
                 abi.encode(
                     LISTING_TYPEHASH,
-                    listing.seller,
+                    listing.sellerTBA,
                     listing.sellerTokenId,
                     keccak256(bytes(listing.tokenURI)),
                     listing.price,
@@ -339,49 +344,6 @@ contract Marketplace is
                     listing.haggleRepPenalty,
                     listing.nonce,
                     listing.deadline
-                )
-            );
-    }
-
-    /**
-     * @dev Internal helper to hash a single TradeItem struct.
-     */
-    function hashTradeItem(
-        TradeItem memory item
-    ) internal pure returns (bytes32) {
-        return keccak256(abi.encode(TRADE_ITEM_TYPEHASH, item.tokenId));
-    }
-
-    /**
-     * @notice Computes the EIP-712 typed data hash for an Offer struct.
-     * @param offer The off-chain offer struct signed by the buyer.
-     * @return The bytes32 hash of the offer.
-     */
-    function hashOffer(Offer memory offer) public pure returns (bytes32) {
-        bytes32[] memory itemHashes = new bytes32[](offer.items.length);
-        for (uint256 i = 0; i < offer.items.length; i++) {
-            itemHashes[i] = hashTradeItem(offer.items[i]);
-        }
-
-        bytes32 itemsHash;
-        assembly {
-            // Hash the concatenated bytes32 array per EIP-712 standard for arrays
-            itemsHash := keccak256(
-                add(itemHashes, 32),
-                mul(mload(itemHashes), 32)
-            )
-        }
-
-        return
-            keccak256(
-                abi.encode(
-                    OFFER_TYPEHASH,
-                    offer.buyerTBA,
-                    offer.listingHash,
-                    offer.offeredGroschen,
-                    itemsHash,
-                    offer.nonce,
-                    offer.deadline
                 )
             );
     }
@@ -406,6 +368,34 @@ contract Marketplace is
             );
     }
 
+    /**
+     * @notice Computes the EIP-712 typed data hash for an Offer struct.
+     * @param offer The off-chain offer struct signed by the buyer.
+     * @return The bytes32 hash of the offer.
+     */
+    function hashOffer(Offer memory offer) public pure returns (bytes32) {
+        bytes32[] memory itemHashes = new bytes32[](offer.items.length);
+        for (uint256 i = 0; i < offer.items.length; i++) {
+            itemHashes[i] = keccak256(
+                abi.encode(TRADE_ITEM_TYPEHASH, offer.items[i].tokenId)
+            );
+        }
+
+        return
+            keccak256(
+                abi.encode(
+                    OFFER_TYPEHASH,
+                    offer.buyerTBA,
+                    offer.listingHash,
+                    offer.quantity,
+                    offer.offeredGroschen,
+                    keccak256(abi.encodePacked(itemHashes)),
+                    offer.nonce,
+                    offer.deadline
+                )
+            );
+    }
+
     // ============================================================
     // Fulfillment (Execution)
     // ============================================================
@@ -415,62 +405,6 @@ contract Marketplace is
         Listing calldata listing
     ) internal {
         equipmentNFT.mint(buyerTBA, listing.tokenURI);
-    }
-
-    /**
-     * @notice Instantly purchase an item at the full asking price.
-     * @dev The buyer submits the merchant's signature to execute the trade on-chain.
-     * @param listing   The full details of the merchant's off-chain listing.
-     * @param signature The EIP-712 signature generated by the merchant.
-     */
-
-    function fulfillListing(
-        Listing calldata listing,
-        bytes calldata signature,
-        uint256 buyerTokenId
-    ) external nonReentrant {
-        require(
-            characterNFT.tokenBoundAccount(buyerTokenId) == msg.sender,
-            "Caller is not a valid Character TBA"
-        );
-        bytes32 listingHash = hashListing(listing);
-        if (isFulfilledOrCancelled[listingHash]) revert SignatureAlreadyUsed();
-        if (amountSold[listingHash] >= listing.amount)
-            revert SignatureAlreadyUsed();
-        if (block.timestamp > listing.deadline) revert DeadlinePassed();
-
-        bytes32 digest = _hashTypedDataV4(listingHash);
-        bool isValid = SignatureChecker.isValidSignatureNow(
-            listing.seller,
-            digest,
-            signature
-        );
-        if (!isValid) revert InvalidSignature();
-        require(
-            characterNFT.tokenBoundAccount(listing.sellerTokenId) ==
-                listing.seller,
-            "Listing seller is not the character's TBA"
-        );
-        require(
-            characterNFT.hasRole(MERCHANT_ROLE, listing.seller),
-            "Character is not a merchant"
-        );
-
-        amountSold[listingHash]++;
-        if (amountSold[listingHash] >= listing.amount) {
-            isFulfilledOrCancelled[listingHash] = true;
-        }
-
-        // Pull Groschen to Seller's TBA
-        address sellerTBA = characterNFT.tokenBoundAccount(
-            listing.sellerTokenId
-        );
-        groschenToken.transferFrom(msg.sender, sellerTBA, listing.price);
-
-        // Lazy Mint the Item directly to Buyer
-        _mintEquipment(msg.sender, listing);
-
-        emit ListingFulfilled(listingHash, msg.sender, listing.seller);
     }
 
     /**
@@ -485,12 +419,12 @@ contract Marketplace is
         uint256 buyerTokenId
     ) external nonReentrant {
         require(
-            characterNFT.tokenBoundAccount(buyerTokenId) == msg.sender,
-            "Caller is not a valid Character TBA"
+            characterNFT.ownerOf(buyerTokenId) == msg.sender,
+            "Caller does not own the character"
         );
         require(
-            voucher.buyer == msg.sender,
-            "Voucher buyer does not match msg.sender"
+            voucher.buyer == characterNFT.tokenBoundAccount(buyerTokenId),
+            "Voucher buyer does not match TBA"
         );
         require(
             block.timestamp <= voucher.deadline,
@@ -506,16 +440,21 @@ contract Marketplace is
             voucher.listingHash == listingHash,
             "Voucher listingHash mismatch"
         );
+        require(
+            !isFulfilledOrCancelled[listingHash],
+            "Listing already fulfilled or cancelled"
+        );
 
         // Check total stock availability
         if (amountSold[listingHash] + voucher.quantity > listing.amount)
             revert SignatureAlreadyUsed();
         if (block.timestamp > listing.deadline) revert DeadlinePassed();
+        if (block.timestamp > voucher.deadline) revert DeadlinePassed();
 
         // Verify buyer meets the minimum reputation required by the voucher
         if (voucher.minReputation > 0) {
             require(
-                IERC20(reputationToken).balanceOf(msg.sender) >=
+                IERC20(reputationToken).balanceOf(voucher.buyer) >=
                     voucher.minReputation,
                 "Insufficient reputation"
             );
@@ -532,21 +471,23 @@ contract Marketplace is
         if (!isValidOperator) revert InvalidSignature();
 
         // 2. Verify Merchant Listing Signature
+        // Derive merchant EOA on-chain — no EOA stored in the Listing struct.
         bytes32 merchantDigest = _hashTypedDataV4(listingHash);
+        address merchantEOA = characterNFT.ownerOf(listing.sellerTokenId);
         bool isValidMerchant = SignatureChecker.isValidSignatureNow(
-            listing.seller,
+            merchantEOA,
             merchantDigest,
             merchantSignature
         );
         if (!isValidMerchant) revert InvalidSignature();
 
+        // 3. Verify seller TBA matches the sellerTokenId (mirrors buyer TBA check)
         require(
-            characterNFT.tokenBoundAccount(listing.sellerTokenId) ==
-                listing.seller,
-            "Listing seller is not the character's TBA"
+            listing.sellerTBA == characterNFT.tokenBoundAccount(listing.sellerTokenId),
+            "Listing seller does not match TBA"
         );
         require(
-            characterNFT.hasRole(MERCHANT_ROLE, listing.seller),
+            characterNFT.hasRole(MERCHANT_ROLE, listing.sellerTBA),
             "Character is not a merchant"
         );
 
@@ -559,113 +500,142 @@ contract Marketplace is
             isFulfilledOrCancelled[listingHash] = true;
         }
 
-        // Pull Groschen to Seller's TBA (price * quantity)
-        address sellerTBA = characterNFT.tokenBoundAccount(
-            listing.sellerTokenId
-        );
-        groschenToken.transferFrom(
-            msg.sender,
-            sellerTBA,
-            listing.price * voucher.quantity
-        );
+        // Transfer offered Groschen (Burn from buyer TBA, Mint to seller TBA)
+        if (listing.price > 0) {
+            IGroschenToken(address(groschenToken)).burn(
+                voucher.buyer,
+                listing.price * voucher.quantity
+            );
+            IGroschenToken(address(groschenToken)).mint(
+                listing.sellerTBA,
+                listing.price * voucher.quantity
+            );
+        }
 
         // Lazy Mint the Item(s) directly to Buyer in a loop
         for (uint256 i = 0; i < voucher.quantity; i++) {
-            _mintEquipment(msg.sender, listing);
+            _mintEquipment(voucher.buyer, listing);
         }
 
-        emit ListingFulfilled(listingHash, msg.sender, listing.seller);
+        emit ListingFulfilled(listingHash, voucher.buyer, listing.sellerTBA);
     }
 
     /**
      * @notice A Merchant accepts an off-chain offer from a buyer.
-     * @dev Executes the buyer's calldata (transferring trade items to the seller).
-    /**
-     * @notice A Merchant accepts an off-chain offer from a buyer.
-     * @dev Executes the buyer's calldata (transferring trade items to the seller).
-     *      Buyer's TBA must have approved this Marketplace to spend their tokens.
-     * @param listing        The original listing data to prove the offer's listingHash is valid.
-     * @param offer          The full details of the buyer's off-chain offer.
-     * @param buyerSignature The EIP-712 signature generated by the buyer.
+     * @dev Executes the swaps for the haggled deal: JIT mints the equipment NFT to the buyer,
+     *      transfers offered Groschen from buyer's TBA to the merchant's EOA, and transfers
+     *      offered items from buyer's TBA to merchant's TBA.
      */
     function fulfillOffer(
         Listing calldata listing,
         Offer calldata offer,
         bytes calldata buyerSignature,
+        bytes calldata operatorSignature,
         uint256 buyerTokenId
     ) external nonReentrant {
-        if (msg.sender != listing.seller) revert NotSeller();
+        // 1. Verify msg.sender owns the listing character (EOA derived on-chain, not in struct)
         require(
-            characterNFT.tokenBoundAccount(listing.sellerTokenId) == msg.sender,
-            "Caller is not the character's TBA"
+            characterNFT.ownerOf(listing.sellerTokenId) == msg.sender,
+            "Caller does not own the listing character"
+        );
+
+        // 2. Verify seller TBA matches (mirrors buyer TBA check)
+        require(
+            listing.sellerTBA == characterNFT.tokenBoundAccount(listing.sellerTokenId),
+            "Listing seller does not match TBA"
         );
         require(
-            characterNFT.tokenBoundAccount(buyerTokenId) == offer.buyerTBA,
-            "Buyer TBA is invalid"
-        );
-        require(
-            characterNFT.hasRole(MERCHANT_ROLE, listing.seller),
+            characterNFT.hasRole(MERCHANT_ROLE, listing.sellerTBA),
             "Character is not a merchant"
         );
 
-        bytes32 listingHash = hashListing(listing);
-        if (offer.listingHash != listingHash) revert HashMismatch();
+        // 3. Verify buyer TBA matches
+        require(
+            characterNFT.tokenBoundAccount(buyerTokenId) == offer.buyerTBA,
+            "Buyer TBA mismatch"
+        );
 
-        bytes32 offerHash = hashOffer(offer);
-        if (isFulfilledOrCancelled[offerHash]) revert SignatureAlreadyUsed();
-        // Fulfilling an offer inherently fulfills the listing as well
-        if (isFulfilledOrCancelled[listingHash]) revert SignatureAlreadyUsed();
+        // 4. Verify deadlines
+        if (block.timestamp > listing.deadline) revert DeadlinePassed();
         if (block.timestamp > offer.deadline) revert DeadlinePassed();
 
-        bytes32 digest = _hashTypedDataV4(offerHash);
-        // Supports ERC-1271 (TBA smart contract signatures) and EOAs
-        bool isValid = SignatureChecker.isValidSignatureNow(
-            offer.buyerTBA,
-            digest,
+        // 5. Verify Listing Hash matches
+        bytes32 listingHash = hashListing(listing);
+        require(offer.listingHash == listingHash, "Listing hash mismatch");
+
+        // 6. Verify and consume Listing Stock
+        if (amountSold[listingHash] + offer.quantity > listing.amount)
+            revert SignatureAlreadyUsed();
+        if (isFulfilledOrCancelled[listingHash]) revert SignatureAlreadyUsed();
+
+        // 7. Verify and consume Offer
+        bytes32 offerHash = hashOffer(offer);
+        if (isFulfilledOrCancelled[offerHash]) revert SignatureAlreadyUsed();
+
+        // 8. Verify Server Operator signature on the Offer digest
+        bytes32 operatorDigest = _hashTypedDataV4(offerHash);
+        bool isValidOperator = SignatureChecker.isValidSignatureNow(
+            serverOperator,
+            operatorDigest,
+            operatorSignature
+        );
+        if (!isValidOperator) revert InvalidSignature();
+
+        // 8.5 Verify Buyer's signature on the Offer digest
+        bytes32 buyerDigest = _hashTypedDataV4(offerHash);
+        address buyerEOA = characterNFT.ownerOf(buyerTokenId);
+        bool isValidBuyer = SignatureChecker.isValidSignatureNow(
+            buyerEOA,
+            buyerDigest,
             buyerSignature
         );
-        if (!isValid) revert InvalidSignature();
+        if (!isValidBuyer) revert InvalidSignature();
 
+        // Consume state (mark offer used, increment sold)
         isFulfilledOrCancelled[offerHash] = true;
-        isFulfilledOrCancelled[listingHash] = true;
+        amountSold[listingHash] += offer.quantity;
+        if (amountSold[listingHash] >= listing.amount) {
+            isFulfilledOrCancelled[listingHash] = true;
+        }
 
-        address sellerTBA = characterNFT.tokenBoundAccount(
-            listing.sellerTokenId
-        );
-
-        // 1. Transfer Groschen
+        // 9. Execute swaps — listing.sellerTBA used directly, no re-derivation needed
+        // A) Transfer offered Groschen: burn from buyer TBA, mint to seller TBA
         if (offer.offeredGroschen > 0) {
-            groschenToken.transferFrom(
+            IGroschenToken(address(groschenToken)).burn(
                 offer.buyerTBA,
-                sellerTBA,
+                offer.offeredGroschen
+            );
+            IGroschenToken(address(groschenToken)).mint(
+                listing.sellerTBA,
                 offer.offeredGroschen
             );
         }
 
-        // 2. Execute Safe Item Transfers
+        // B) Transfer trade items: buyer TBA → seller TBA
         for (uint256 i = 0; i < offer.items.length; i++) {
-            equipmentNFT.transferFrom(
+            uint256 tokenId = offer.items[i].tokenId;
+            require(
+                equipmentNFT.ownerOf(tokenId) == offer.buyerTBA,
+                "Buyer TBA does not own item"
+            );
+            equipmentNFT.transferFrom(offer.buyerTBA, listing.sellerTBA, tokenId);
+        }
+
+        // C) JIT-mint listed item to the buyer
+        for (uint256 i = 0; i < offer.quantity; i++) {
+            _mintEquipment(offer.buyerTBA, listing);
+        }
+
+        // D) Reward reputation bonus to buyer TBA
+        if (listing.haggleRepBonus > 0) {
+            _mintTrait(
+                reputationToken,
                 offer.buyerTBA,
-                sellerTBA,
-                offer.items[i].tokenId
+                listing.haggleRepBonus * offer.quantity
             );
         }
 
-        // 3. Lazy Mint item to buyer
-        _mintEquipment(offer.buyerTBA, listing);
-
-        // 4. REP Bonuses
-        if (listing.haggleRepBonus > 0) {
-            _mintTrait(reputationToken, offer.buyerTBA, listing.haggleRepBonus);
-            _mintTrait(reputationToken, listing.seller, listing.haggleRepBonus);
-        }
-
-        emit OfferFulfilled(
-            listingHash,
-            offerHash,
-            offer.buyerTBA,
-            listing.seller
-        );
+        emit ListingFulfilled(listingHash, offer.buyerTBA, listing.sellerTBA);
     }
 
     // ============================================================
@@ -678,22 +648,10 @@ contract Marketplace is
      * @param listing The listing data to invalidate.
      */
     function cancelListing(Listing calldata listing) external {
-        if (msg.sender != listing.seller) revert NotSeller();
+        if (msg.sender != characterNFT.ownerOf(listing.sellerTokenId)) revert NotSeller();
         bytes32 listingHash = hashListing(listing);
         isFulfilledOrCancelled[listingHash] = true;
         emit ListingCancelled(listingHash);
-    }
-
-    /**
-     * @notice Invalidates an offer signature on-chain so a merchant cannot accept it later.
-     * @dev Only the buyer who made the offer can cancel it.
-     * @param offer The offer data to invalidate.
-     */
-    function cancelOffer(Offer calldata offer) external {
-        if (msg.sender != offer.buyerTBA) revert NotOfferOwner();
-        bytes32 offerHash = hashOffer(offer);
-        isFulfilledOrCancelled[offerHash] = true;
-        emit OfferCancelled(offerHash);
     }
 
     // ============================================================
